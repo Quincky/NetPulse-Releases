@@ -1,0 +1,56 @@
+name: Attach Windows packages to release draft
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version (X.Y.Z)
+        required: true
+        type: string
+      commit:
+        description: Exact commit of the temporary binary-only branch
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ inputs.commit }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Validate release and package reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/packages/v$VERSION" --jq .object.sha)" = "$COMMIT"
+          test "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Verify the manifest and attach only the release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          files=(NetPulseDesktop-win-Setup.exe "NetPulseDesktop-$VERSION-full.nupkg" RELEASES releases.win.json)
+          delta="NetPulseDesktop-$VERSION-delta.nupkg"
+          if [[ -f "$delta" ]]; then files+=("$delta"); fi
+          for name in "${files[@]}" SHA256SUMS.txt; do
+            test -f "$name" && test ! -L "$name" || exit 1
+          done
+          sha256sum "${files[@]}" | sort > "$RUNNER_TEMP/actual"
+          sort SHA256SUMS.txt > "$RUNNER_TEMP/expected"
+          diff -u "$RUNNER_TEMP/expected" "$RUNNER_TEMP/actual"
+          jq -e --arg version "$VERSION" '.Assets | any(.Type=="Full" and .Version==$version and .PackageId=="NetPulseDesktop")' releases.win.json
+          gh release upload "v$VERSION" "${files[@]}" SHA256SUMS.txt

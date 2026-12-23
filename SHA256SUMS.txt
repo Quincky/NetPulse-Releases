@@ -1,0 +1,4 @@
+daea9e9717849e0a7efec2887cb799cee73bbc47a92511715dfeb2c634642202  NetPulseDesktop-win-Setup.exe
+1d7368db12bb517bd6aef9eba1900badb1b932ced7478084e9918f14e0a548f2  NetPulseDesktop-1.2.0-full.nupkg
+4ca11fcb4baee1217d6a651735657978d2198522e0f400975feb2bc4c0faf9da  releases.win.json
+b48e5dce59b5b61214217f227adc1025c69d77459607253f6eb37f89ae83d350  RELEASES

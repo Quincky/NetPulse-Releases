@@ -46,6 +46,9 @@ jobs:
           files=(NetPulseDesktop-win-Setup.exe "NetPulseDesktop-$VERSION-full.nupkg" RELEASES releases.win.json)
           delta="NetPulseDesktop-$VERSION-delta.nupkg"
           if [[ -f "$delta" ]]; then files+=("$delta"); fi
+          if [[ -f NetPulseServer.zip || -f NetPulseAgent.zip ]]; then
+            files+=(NetPulseServer.zip NetPulseAgent.zip)
+          fi
           for name in "${files[@]}" SHA256SUMS.txt; do
             test -f "$name" && test ! -L "$name" || exit 1
           done

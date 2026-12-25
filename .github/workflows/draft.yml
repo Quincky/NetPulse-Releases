@@ -48,7 +48,9 @@ jobs:
             sleep 5
           done
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
-          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/build.cms?ref=$commit" > build.cms
+          git init -q transfer
+          git -C transfer fetch --no-tags --depth=1 "https://github.com/$GH_REPO.git" "$commit"
+          git -C transfer show "$commit:build.cms" > build.cms
           openssl cms -decrypt -binary -inform DER -in build.cms -recip recipient.pem -inkey recipient.key -out build.zip
           echo "$EXPECTED  build.zip" | sha256sum --check
       - name: Attach only the verified assets to the unpublished draft

@@ -1,0 +1,84 @@
+name: Attach encrypted Windows build to draft
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Existing draft version, e.g. 1.7.0'
+        required: true
+      sha256:
+        description: 'SHA-256 of the completed release ZIP'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: netpulse-draft-attachments
+jobs:
+  receive:
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      EXPECTED: ${{ inputs.sha256 }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Prepare one-time recipient certificate on the disposable runner
+        run: |
+          set -eu
+          umask 077
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          gh release view "v$VERSION" --json isDraft,body,assets > release.json
+          jq -e '.isDraft and (.assets | length == 0)' release.json
+          openssl req -new -newkey rsa:3072 -nodes -x509 -days 1 -subj "/CN=NetPulse-$GITHUB_RUN_ID" -keyout recipient.key -out recipient.pem 2>/dev/null
+          jq -jr .body release.json > original
+          { cat original; echo; echo; echo "<!-- recipient-$GITHUB_RUN_ID"; cat recipient.pem; echo '-->'; } > waiting
+          gh release edit "v$VERSION" --draft --notes-file waiting
+      - name: Wait for encrypted archive and check precommitted digest
+        run: |
+          set -eu
+          ref="heads/packages/encrypted-$GITHUB_RUN_ID"
+          for i in {1..96}; do
+            commit=$(gh api "repos/$GH_REPO/git/ref/$ref" --jq .object.sha 2>/dev/null || true)
+            if [[ "$commit" =~ ^[a-f0-9]{40}$ ]]; then break; fi
+            sleep 5
+          done
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GH_REPO/contents/build.cms?ref=$commit" > build.cms
+          openssl cms -decrypt -binary -inform DER -in build.cms -recip recipient.pem -inkey recipient.key -out build.zip
+          echo "$EXPECTED  build.zip" | sha256sum --check
+      - name: Attach only the verified assets to the unpublished draft
+        run: |
+          set -eu
+          files=(NetPulseDesktop-win-Setup.exe "NetPulseDesktop-$VERSION-full.nupkg" "NetPulseDesktop-$VERSION-delta.nupkg"
+                 NetPulseAgent-Setup.exe NetPulseServer-Setup.exe NetPulseAgent.zip NetPulseServer.zip
+                 RELEASES releases.win.json Release-Notes-RU.md Update-Services-RU.md)
+          for file in "${files[@]}" SHA256SUMS.txt; do
+            unzip -p build.zip "$file" > "$file"
+            test -s "$file"
+          done
+          sha256sum "${files[@]}" | sort > actual
+          sort SHA256SUMS.txt > expected
+          diff -u expected actual
+          jq -e --arg version "$VERSION" '.Assets | any(.Type=="Full" and .Version==$version and .PackageId=="NetPulseDesktop")' releases.win.json
+          test "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true
+          gh release upload "v$VERSION" "${files[@]}" SHA256SUMS.txt
+      - name: Remove temporary recipient certificate and staging reference
+        if: always()
+        run: |
+          set -eu
+          if [[ -f waiting ]] && [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ]]; then
+            gh release view "v$VERSION" --json body --jq .body | tr -d '\r' > current
+            if grep -q "^<!-- recipient-$GITHUB_RUN_ID$" current; then
+              sed "/^<!-- recipient-$GITHUB_RUN_ID$/,/^-->$/d" current > clean
+              gh release edit "v$VERSION" --draft --notes-file clean
+            fi
+          fi
+          ref="heads/packages/encrypted-$GITHUB_RUN_ID"
+          if gh api "repos/$GH_REPO/git/ref/$ref" > /dev/null 2>&1; then
+            gh api --method DELETE "repos/$GH_REPO/git/refs/$ref"
+          fi
